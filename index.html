@@ -172,6 +172,11 @@
   <!-- 設定 -->
   <section id="p-set" hidden>
     <div class="panel">
+      <div class="label">このアプリについて</div>
+      <div class="hint" style="margin-top:0">技術部のだれもが、開発のネタ（思いつき・気づき・困りごと）をテーマごとに書き留めて共有するためのアプリです。良いと思うネタには「☆ 推す」を付けてください。</div>
+      <div class="hint">作成者：廣田</div>
+    </div>
+    <div class="panel">
       <div class="label">あなたの名前</div>
       <div id="meChips"></div>
       <div class="hint">メモやテーマを作った人として記録します。この端末に覚えます。</div>
@@ -211,6 +216,7 @@
       <div class="hint" id="devInfo" style="margin-top:0"></div>
     </div>
   </section>
+  <div class="hint" style="text-align:center;margin:24px 0 16px">開発ネタ　技術部のネタ帳　／　作成者：廣田</div>
 </div>
 <div class="toast" id="toast" hidden></div>
 
@@ -223,8 +229,7 @@ var LS = {
   del: function(k){ try{ localStorage.removeItem(k); }catch(e){} }
 };
 var DEFAULT_OWNER = "Bishamon-G-Works", DEFAULT_REPO = "dev-neta-data", BRANCH = "main", MAX_ROUNDS = 5, ADMIN = "廣田";
-var FALLBACK_MEMBERS = {members: ["山崎", "廣田", "武村", "岡田", "中村", "榊原", "磯貝", "水野", "淵田",
-  "前川", "井上", "笠原", "奥村", "中川", "岡部", "佐倉", "横山", "滝本", "若宮", "小田切", "石川", "古澤", "浅岡", "鈴木", "吉元"]};
+var FALLBACK_MEMBERS = {members: ["浅岡", "石川", "磯貝", "井上", "岡田", "岡部", "奥村", "小田切", "笠原", "榊原", "佐倉", "鈴木", "滝本", "武村", "中川", "中村", "廣田", "淵田", "古澤", "前川", "水野", "山崎", "横山", "吉元", "若宮"]};
 var TOKEN_RE = /^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/;
 var cfg = LS.get("dn_cfg", {owner: DEFAULT_OWNER, repo: DEFAULT_REPO, token: ""});
 if (cfg.token && !TOKEN_RE.test(cfg.token)){ cfg.token = ""; LS.set("dn_cfg", cfg); }
