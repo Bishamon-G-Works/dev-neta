@@ -8,7 +8,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#0b1020" />
   <meta name="robots" content="noindex" />
-  <title>開発ネタ</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%92%A1%3C/text%3E%3C/svg%3E" />
+<title>開発ネタ</title>
   <style>
     :root{
       --bg1:#0b1020; --bg2:#121a33;
@@ -117,9 +118,13 @@
 <body>
 <div class="wrap">
   <header>
-    <div class="title"><div class="logo">🧪</div><h1>開発ネタ<small id="meLabel">名前が未設定です</small></h1></div>
+    <div class="title"><div class="logo">💡</div><h1>開発ネタ<small id="meLabel">名前が未設定です</small></h1></div>
     <button class="status" id="status" title="押すと最新にします">準備中</button>
   </header>
+  <div class="panel" style="margin-bottom:10px">
+    <div class="hint" style="margin-top:0">技術部のだれもが、開発のネタ（ひらめき・気づき・困りごと）をテーマごとに書き留めて共有するためのアプリです。良いと思うネタには「☆ 推す」を付けてください。</div>
+    <div class="hint">作成者：廣田</div>
+  </div>
 
   <div class="tabs">
     <button class="tab on" data-tab="list">テーマ</button>
@@ -171,11 +176,6 @@
 
   <!-- 設定 -->
   <section id="p-set" hidden>
-    <div class="panel">
-      <div class="label">このアプリについて</div>
-      <div class="hint" style="margin-top:0">技術部のだれもが、開発のネタ（思いつき・気づき・困りごと）をテーマごとに書き留めて共有するためのアプリです。良いと思うネタには「☆ 推す」を付けてください。</div>
-      <div class="hint">作成者：廣田</div>
-    </div>
     <div class="panel">
       <div class="label">あなたの名前</div>
       <div id="meChips"></div>
