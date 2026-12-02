@@ -96,6 +96,9 @@
     .memoBody{font-size:16px;line-height:1.7;white-space:pre-wrap;word-break:break-word}
     .memoRaw{font-size:13px;color:var(--muted);margin-top:8px}
     .memoRaw summary{cursor:pointer;min-height:32px}
+    .reply{padding:8px 0;border-top:1px dashed var(--line)}
+    .reply .meta{margin-bottom:2px}
+    .reply .rtxt{font-size:14px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
     .memoComment{font-size:14px;color:var(--muted);line-height:1.6;white-space:pre-wrap;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
     details.round{border:1px solid var(--line);background:var(--panel);border-radius:14px;margin-bottom:8px;overflow:hidden}
     details.round summary{list-style:none;padding:12px;cursor:pointer;min-height:48px}
@@ -233,11 +236,12 @@ var FALLBACK_MEMBERS = {members: ["浅岡", "石川", "磯貝", "井上", "岡�
 var TOKEN_RE = /^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/;
 var cfg = LS.get("dn_cfg", {owner: DEFAULT_OWNER, repo: DEFAULT_REPO, token: ""});
 if (cfg.token && !TOKEN_RE.test(cfg.token)){ cfg.token = ""; LS.set("dn_cfg", cfg); }
-function emptyCache(){ return {themes:{}, memos:{}, expands:{}, texts:{}, stars:{}, members:null, shas:{}}; }
+function emptyCache(){ return {themes:{}, memos:{}, expands:{}, texts:{}, stars:{}, replies:{}, members:null, shas:{}}; }
 var cache = LS.get("dn_cache", null) || emptyCache();
-["themes", "memos", "expands", "texts", "stars", "shas"].forEach(function(k){ if (!cache[k]) cache[k] = {}; });
+["themes", "memos", "expands", "texts", "stars", "replies", "shas"].forEach(function(k){ if (!cache[k]) cache[k] = {}; });
 var outbox = LS.get("dn_outbox", {});      // 未送信のメモ
 var tbox = LS.get("dn_tbox", {});          // 未送信のテーマ
+var rbox = LS.get("dn_rbox", {});          // 未送信の書き込み
 var me = LS.get("dn_me", "");
 var themeId = null, filter = "all", openId = null, busy = false, audioMem = {}, newTheme = LS.get("dn_lastTheme", "");
 function $(id){ return document.getElementById(id); }
@@ -290,6 +294,7 @@ function themePath(id){ return "themes/" + id + ".json"; }
 function memoPath(id){ return "memos/" + id + ".json"; }
 function expPath(id){ return "expand/" + id + ".json"; }
 function starPath(id, name){ return "stars/" + id + "/" + hex(name) + ".json"; }
+function replyPath(mid, rid){ return "replies/" + mid + "/" + rid + ".json"; }
 
 function flushOutbox(){
   var p = Promise.resolve();
@@ -313,6 +318,16 @@ function flushOutbox(){
       });
     });
   });
+  Object.keys(rbox).forEach(function(rid){
+    p = p.then(function(){
+      var r = rbox[rid];
+      if (!cache.memos[r.memo]){ delete rbox[rid]; LS.set("dn_rbox", rbox); return; }   // 元のメモが消えた
+      return putJson(replyPath(r.memo, rid), r, "書き込み " + r.memo).then(function(){
+        (cache.replies[r.memo] = cache.replies[r.memo] || {})[rid] = r;
+        delete rbox[rid]; LS.set("dn_rbox", rbox); LS.set("dn_cache", cache);
+      });
+    });
+  });
   return p;
 }
 function pull(){
@@ -325,6 +340,14 @@ function pull(){
       if ((m = p.match(/^stars\/([^\/]+)\/([0-9a-f]+)\.json$/))){
         nc.shas[p] = e.sha;
         try { (nc.stars[m[1]] = nc.stars[m[1]] || []).push(unhex(m[2])); } catch(x){}
+        return;
+      }
+      if ((m = p.match(/^replies\/([^\/]+)\/([^\/]+)\.json$/))){
+        nc.shas[p] = e.sha;
+        var mid = m[1], rid = m[2], ro = cache.replies[mid] && cache.replies[mid][rid];
+        var rput = function(v){ (nc.replies[mid] = nc.replies[mid] || {})[rid] = v; };
+        if (cache.shas[p] === e.sha && ro){ rput(ro); return; }
+        jobs.push(api("/git/blobs/" + e.sha).then(function(b){ try { rput(JSON.parse(b64dec(b.content))); } catch(x){} }));
         return;
       }
       if ((m = p.match(/^(themes|memos|expand|text)\/([^\/]+)\.json$/))){ key = {themes: "themes", memos: "memos", expand: "expands", text: "texts"}[m[1]]; id = m[2]; }
@@ -346,7 +369,7 @@ function sync(quiet){
   return flushOutbox().then(pull).then(function(){
     var d = new Date(); setStatus("最新 " + pad(d.getHours()) + ":" + pad(d.getMinutes()));
   }).catch(function(e){
-    var n = Object.keys(outbox).length + Object.keys(tbox).length;
+    var n = Object.keys(outbox).length + Object.keys(tbox).length + Object.keys(rbox).length;
     if (e.status === 401 || e.status === 403) setStatus("接続が切れています（設定へ）", true);
     else if (e.status === 404) setStatus("保存先が見つかりません", true);
     else setStatus(n ? "未送信 " + n + "件（電波待ち）" : "つながりません", true);
@@ -360,6 +383,11 @@ function themesMap(){ return merged(cache.themes, tbox); }
 function memosAll(){ var o = merged(cache.memos, outbox); return Object.keys(o).map(function(k){ return o[k]; }); }
 function themeIdOf(m){ return m.theme && themesMap()[m.theme] ? m.theme : NONE; }
 function starsOf(id){ return cache.stars[id] || []; }
+function repliesOf(id){
+  var o = merged(cache.replies[id] || {}, {});
+  Object.keys(rbox).forEach(function(k){ if (rbox[k].memo === id) o[k] = rbox[k]; });
+  return Object.keys(o).map(function(k){ return o[k]; }).sort(function(a, b){ return (a.at || "").localeCompare(b.at || ""); });
+}
 function canEdit(x){ return !!me && !!x && (x.author === me || me === ADMIN); }
 function memoSort(a, b){
   var sa = a.status === "stopped" ? 1 : 0, sb = b.status === "stopped" ? 1 : 0;
@@ -426,7 +454,7 @@ function md(src){
 function plain(src){ return String(src || "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[#*`>]/g, "").replace(/^\s*[-・]\s*/gm, ""); }
 function fmtDate(m){ return (m.date || "").replace(/-/g, "/") + (m.time ? " " + m.time : ""); }
 function fmtAt(iso){ var d = new Date(iso); if (isNaN(d)) return ""; return (d.getMonth() + 1) + "/" + d.getDate() + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); }
-function memoHay(m){ return [bodyOf(m), m.comment, m.author, m.date].concat(roundsOf(m.id).map(function(r){ return [r.title, r.summary, r.body].join(" "); })).join(" ").toLowerCase(); }
+function memoHay(m){ return [bodyOf(m), m.comment, m.author, m.date].concat(repliesOf(m.id).map(function(r){ return r.author + " " + r.text; })).concat(roundsOf(m.id).map(function(r){ return [r.title, r.summary, r.body].join(" "); })).join(" ").toLowerCase(); }
 
 function renderThemes(q){
   $("crumb").hidden = true; $("filters").hidden = true;
@@ -475,7 +503,8 @@ function renderThemeView(q){
     var st = stateOf(m), rs = roundsOf(m.id), last = rs[rs.length - 1], ss = starsOf(m.id), mine = ss.indexOf(me) >= 0, ed = canEdit(m);
     return '<div class="card' + (m.status === "stopped" ? " drop" : "") + '" data-id="' + esc(m.id) + '"><div class="open" role="button" tabindex="0">' +
       '<div class="meta"><span>' + esc(fmtDate(m)) + "</span><span>" + esc(m.author || "") + "</span>" +
-      (ss.length ? '<span class="stars">★ ' + ss.length + "</span>" : "") + (st ? '<span class="badge ' + st.cls + '">' + esc(st.label) + "</span>" : "") + "</div>" +
+      (ss.length ? '<span class="stars">★ ' + ss.length + "</span>" : "") + (repliesOf(m.id).length ? "<span>💬 " + repliesOf(m.id).length + "</span>" : "") +
+      (st ? '<span class="badge ' + st.cls + '">' + esc(st.label) + "</span>" : "") + "</div>" +
       '<div class="txt">' + esc(bodyOf(m)) + "</div>" +
       (last ? '<div class="lead">→ ' + esc(last.title || last.summary || "") + "</div>" : "") + "</div>" +
       '<div class="cardBtns">' +
@@ -490,7 +519,10 @@ function renderList(){
   if (themeId) renderThemeView(q); else renderThemes(q);
 }
 var moving = false;
+var replyDraft = {};
 function renderDetail(){
+  var box = $("rText"), focused = box && document.activeElement === box;
+  if (box && box.dataset.mid) replyDraft[box.dataset.mid] = box.value;
   var m = memosAll().filter(function(x){ return x.id === openId; })[0];
   if (!m){ openId = null; $("detailView").hidden = true; $("listView").hidden = false; renderList(); return; }
   var st = stateOf(m), rs = roundsOf(m.id).slice().reverse(), stopped = m.status === "stopped", ed = canEdit(m);
@@ -512,6 +544,16 @@ function renderDetail(){
     (moving ? '<div class="label">移す先のテーマ</div><div class="chips">' + themeList().filter(function(x){ return x.id !== NONE && x.id !== m.theme; }).map(function(x){
       return '<button class="chip" data-act="moveTo" data-tid="' + esc(x.id) + '">' + esc(x.t.name) + "</button>"; }).join("") + "</div>" : "") +
     "</div>";
+  var reps = repliesOf(m.id);
+  h += '<div class="panel"><div class="label" style="margin-top:0">書き込み ' + reps.length + "件</div>" +
+    reps.map(function(r){
+      return '<div class="reply"><div class="meta"><span>' + esc(r.author || "") + "</span><span>" + esc(fmtAt(r.at)) + "</span>" +
+        (rbox[r.id] ? '<span class="badge unsent">未送信</span>' : "") +
+        (canEdit(r) ? '<button class="btn danger" style="padding:2px 8px;font-size:12px" data-act="rdel" data-rid="' + esc(r.id) + '">消す</button>' : "") +
+        '</div><div class="rtxt">' + esc(r.text) + "</div></div>";
+    }).join("") +
+    '<textarea class="field" id="rText" data-mid="' + esc(m.id) + '" rows="3" placeholder="このネタへの意見・情報・アイデアを書き込む" style="margin-top:8px"></textarea>' +
+    '<button class="go" data-act="reply">書き込む</button></div>';
   rs.forEach(function(r, i){
     h += '<details class="round"' + (i === 0 ? " open" : "") + '><summary><div class="rhead"><span class="badge ai">' + esc(r.n) + "回目</span>" +
       (r.angle ? '<span class="badge">' + esc(r.angle) + "</span>" : "") + "<span>" + esc(fmtAt(r.at)) + "</span></div>" +
@@ -525,6 +567,8 @@ function renderDetail(){
       "</div></details>";
   });
   $("detailView").innerHTML = h;
+  var nb = $("rText");
+  if (nb){ nb.value = replyDraft[m.id] || ""; nb.oninput = function(){ replyDraft[m.id] = nb.value; }; if (focused) nb.focus(); }
 }
 function renderThemeChips(){
   var list = themeList().filter(function(x){ return x.id !== NONE; });
@@ -547,7 +591,7 @@ function render(){
   renderThemeChips(); renderMe();
   $("cForget").hidden = !cfg.token;
   if (cfg.token && !$("pHint").dataset.msg) $("pHint").textContent = "この端末はつながっています。";
-  $("devInfo").textContent = "テーマ " + Object.keys(cache.themes).length + "件・メモ " + Object.keys(cache.memos).length + "件の写し、未送信 " + (Object.keys(outbox).length + Object.keys(tbox).length) + "件。";
+  $("devInfo").textContent = "テーマ " + Object.keys(cache.themes).length + "件・メモ " + Object.keys(cache.memos).length + "件の写し、未送信 " + (Object.keys(outbox).length + Object.keys(tbox).length + Object.keys(rbox).length) + "件。";
 }
 
 /* ---------- テーマ ---------- */
@@ -612,7 +656,7 @@ function memoAction(act, m){
   if (!canEdit(m)) return;
   if (act === "drop" || act === "toggle"){ m.status = m.status === "stopped" ? "active" : "stopped"; saveMemo(m); }
   else if (act === "comment"){ var v = prompt("コメント", m.comment || ""); if (v == null) return; m.comment = v.trim(); saveMemo(m); }
-  else if (act === "del"){ if (!confirm("このメモを削除します。元に戻せません。よろしいですか？")) return; removeMemo(m.id); }
+  else if (act === "del"){ if (!confirm("このメモと書き込みを削除します。元に戻せません。よろしいですか？")) return; removeMemo(m.id); }
 }
 $("detailView").onclick = function(ev){
   var b = ev.target.closest("button[data-act]"); if (!b) return;
@@ -621,6 +665,8 @@ $("detailView").onclick = function(ev){
   if (!m) return;
   m = JSON.parse(JSON.stringify(m));
   if (act === "move"){ moving = !moving; render(); return; }
+  if (act === "reply"){ postReply(m.id); return; }
+  if (act === "rdel"){ removeReply(m.id, b.dataset.rid); return; }
   if (act === "moveTo"){ if (!canEdit(m)) return; m.theme = b.dataset.tid; moving = false; themeId = m.theme; saveMemo(m); toast("移しました"); return; }
   if (act === "speak"){
     var r = roundsOf(m.id).filter(function(x){ return String(x.n) === b.dataset.n; })[0];
@@ -629,6 +675,26 @@ $("detailView").onclick = function(ev){
   }
   memoAction(act, m);
 };
+function postReply(mid){
+  if (!needMe()) return;
+  var text = ($("rText").value || "").trim();
+  if (!text){ toast("書き込む内容を入れてください"); return; }
+  var rid = stamp() + "_" + hex(me).slice(0, 12);
+  rbox[rid] = {id: rid, memo: mid, author: me, text: text, at: new Date().toISOString()};
+  LS.set("dn_rbox", rbox); replyDraft[mid] = ""; $("rText").value = "";
+  render();
+  sync(true).then(function(){ toast(rbox[rid] ? "この端末に保存しました（つながったら送ります）" : "書き込みました"); });
+}
+function removeReply(mid, rid){
+  var r = repliesOf(mid).filter(function(x){ return x.id === rid; })[0];
+  if (!r || !canEdit(r)) return;
+  if (!confirm("この書き込みを消します。よろしいですか？")) return;
+  if (rbox[rid]){ delete rbox[rid]; LS.set("dn_rbox", rbox); render(); return; }
+  if (cache.replies[mid]) delete cache.replies[mid][rid];
+  LS.set("dn_cache", cache); render();
+  delFile(replyPath(mid, rid), "書き込みを削除 " + mid).then(function(){ toast("消しました"); }, function(){ toast("消せませんでした"); })
+    .then(function(){ return sync(true); });
+}
 function removeMemo(id){
   var wasLocalOnly = !cache.memos[id];
   delete outbox[id]; LS.set("dn_outbox", outbox); delete audioMem[id]; LS.del("dn_au_" + id);
@@ -637,8 +703,8 @@ function removeMemo(id){
   setStatus("削除中…");
   var mm = cache.memos[id] || {};
   var paths = [memoPath(id), expPath(id), "text/" + id + ".json", mm.audio || ""].concat(
-    Object.keys(cache.shas).filter(function(p){ return p.indexOf("stars/" + id + "/") === 0; })).filter(function(p){ return cache.shas[p]; });
-  delete cache.memos[id]; delete cache.expands[id]; delete cache.texts[id]; delete cache.stars[id];
+    Object.keys(cache.shas).filter(function(p){ return p.indexOf("stars/" + id + "/") === 0 || p.indexOf("replies/" + id + "/") === 0; })).filter(function(p){ return cache.shas[p]; });
+  delete cache.memos[id]; delete cache.expands[id]; delete cache.texts[id]; delete cache.stars[id]; delete cache.replies[id];
   LS.set("dn_cache", cache); render();
   paths.reduce(function(p, path){ return p.then(function(){ return delFile(path, "削除 " + id); }); }, Promise.resolve())
     .then(function(){ toast("削除しました"); }, function(){ toast("削除できませんでした"); })
