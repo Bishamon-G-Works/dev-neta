@@ -99,6 +99,11 @@
     .reply{padding:8px 0;border-top:1px dashed var(--line)}
     .reply .meta{margin-bottom:2px}
     .reply .rtxt{font-size:14px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
+    .dlgBack{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}
+    .dlgBack[hidden]{display:none}
+    .dlg{width:100%;max-width:480px;background:#1b2133;border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+    .dlg h3{margin:0 0 8px;font-size:16px;line-height:1.5;white-space:pre-wrap}
+    .dlg .btns{justify-content:flex-end;margin-top:12px}
     .memoComment{font-size:14px;color:var(--muted);line-height:1.6;white-space:pre-wrap;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
     details.round{border:1px solid var(--line);background:var(--panel);border-radius:14px;margin-bottom:8px;overflow:hidden}
     details.round summary{list-style:none;padding:12px;cursor:pointer;min-height:48px}
@@ -221,6 +226,10 @@
   </section>
   <div class="hint" style="text-align:center;margin:24px 0 16px">開発ネタ　技術部のネタ帳　／　作成者：廣田</div>
 </div>
+<div class="dlgBack" id="dlg" hidden><div class="dlg" role="dialog" aria-modal="true">
+  <h3 id="dlgTitle"></h3><div id="dlgFields"></div>
+  <div class="btns"><button class="btn" id="dlgNo">やめる</button><button class="btn on" id="dlgOk">OK</button></div>
+</div></div>
 <div class="toast" id="toast" hidden></div>
 
 <script>
@@ -594,18 +603,44 @@ function render(){
   $("devInfo").textContent = "テーマ " + Object.keys(cache.themes).length + "件・メモ " + Object.keys(cache.memos).length + "件の写し、未送信 " + (Object.keys(outbox).length + Object.keys(tbox).length + Object.keys(rbox).length) + "件。";
 }
 
+/* ---------- 入力・確認の窓（ブラウザの prompt/confirm の代わり） ---------- */
+function dlg(o){                                       // o = {title, fields:[{label, value, rows}], ok, danger} → 入力値の配列 / null
+  return new Promise(function(res){
+    var fs = o.fields || [];
+    $("dlgTitle").textContent = o.title || "";
+    $("dlgFields").innerHTML = fs.map(function(f, i){
+      return (f.label ? '<div class="label">' + esc(f.label) + "</div>" : "") +
+        (f.rows ? '<textarea class="field" data-i="' + i + '" rows="' + f.rows + '"></textarea>' : '<input class="field" data-i="' + i + '" />');
+    }).join("");
+    var els = Array.prototype.slice.call($("dlgFields").querySelectorAll("[data-i]"));
+    els.forEach(function(el, i){ el.value = fs[i].value || ""; });
+    $("dlgOk").textContent = o.ok || "OK"; $("dlgOk").classList.toggle("danger", !!o.danger);
+    $("dlg").hidden = false;
+    if (els[0]) setTimeout(function(){ els[0].focus(); }, 30);
+    function done(v){ $("dlg").hidden = true; $("dlgOk").onclick = $("dlgNo").onclick = $("dlg").onclick = null; document.removeEventListener("keydown", key); res(v); }
+    function key(ev){ if (ev.key === "Escape") done(null); if (ev.key === "Enter" && ev.target.tagName === "INPUT") $("dlgOk").click(); }
+    document.addEventListener("keydown", key);
+    $("dlgOk").onclick = function(){ done(els.map(function(el){ return el.value; })); };
+    $("dlgNo").onclick = function(){ done(null); };
+    $("dlg").onclick = function(ev){ if (ev.target === $("dlg")) done(null); };
+  });
+}
+function ask(title, value, rows){ return dlg({title: title, fields: [{value: value, rows: rows}]}).then(function(v){ return v ? v[0] : null; }); }
+function sure(title, ok){ return dlg({title: title, ok: ok || "削除する", danger: true}).then(function(v){ return !!v; }); }
+
 /* ---------- テーマ ---------- */
 function createTheme(after){
   if (!needMe()) return;
   if (!cfg.token){ toast("専用リンクから開いてください"); showTab("set"); return; }
-  var name = prompt("新しいテーマの名前"); if (name == null || !name.trim()) return;
-  name = name.trim();
-  var dup = themeList().filter(function(x){ return x.t.name === name; })[0];
-  if (dup){ toast("同じ名前のテーマがあります"); if (after) after(dup.id); return; }
-  var desc = prompt("テーマの説明（任意。狙いや範囲など）", "") || "";
-  var t = {id: "t" + stamp(), name: name, desc: desc.trim(), author: me, createdAt: new Date().toISOString()};
-  saveTheme(t);
-  if (after) after(t.id);
+  dlg({title: "新しいテーマ", ok: "作る", fields: [{label: "テーマの名前"}, {label: "説明（任意。狙いや範囲など）", rows: 3}]}).then(function(v){
+    if (!v || !v[0].trim()){ if (v) toast("テーマの名前を入れてください"); return; }
+    var name = v[0].trim();
+    var dup = themeList().filter(function(x){ return x.t.name === name; })[0];
+    if (dup){ toast("同じ名前のテーマがあります"); if (after) after(dup.id); return; }
+    var t = {id: "t" + stamp(), name: name, desc: v[1].trim(), author: me, createdAt: new Date().toISOString()};
+    saveTheme(t);
+    if (after) after(t.id);
+  });
 }
 function openTheme(id){ themeId = id; filter = "all"; openId = null;
   Array.prototype.forEach.call($("filters").children, function(x){ x.classList.toggle("on", x.dataset.f === "all"); });
@@ -628,15 +663,17 @@ $("crumb").onclick = function(ev){
   if (b.dataset.tact === "add"){ newTheme = themeId; LS.set("dn_lastTheme", newTheme); showTab("new"); return; }
   if (!t || !canEdit(t)) return;
   t = JSON.parse(JSON.stringify(t));
-  if (b.dataset.tact === "rename"){ var v = prompt("テーマの名前", t.name); if (v == null || !v.trim()) return; t.name = v.trim(); saveTheme(t); }
-  else if (b.dataset.tact === "desc"){ var d = prompt("テーマの説明", t.desc || ""); if (d == null) return; t.desc = d.trim(); saveTheme(t); }
+  if (b.dataset.tact === "rename"){ ask("テーマの名前", t.name).then(function(v){ if (v == null || !v.trim()) return; t.name = v.trim(); saveTheme(t); }); }
+  else if (b.dataset.tact === "desc"){ ask("テーマの説明", t.desc || "", 3).then(function(d){ if (d == null) return; t.desc = d.trim(); saveTheme(t); }); }
   else if (b.dataset.tact === "tdel"){
     var cnt = memosAll().filter(function(m){ return m.theme === t.id; }).length;
     if (cnt){ toast("メモが " + cnt + "件あるので削除できません。先にメモを移すか削除してください"); return; }
-    if (!confirm("テーマ「" + t.name + "」を削除します。よろしいですか？")) return;
-    delete tbox[t.id]; LS.set("dn_tbox", tbox); delete cache.themes[t.id]; LS.set("dn_cache", cache);
-    var p = themePath(t.id); themeId = null; render();
-    delFile(p, "テーマ削除 " + t.name).then(function(){ toast("削除しました"); }, function(){ toast("削除できませんでした"); }).then(function(){ return sync(true); });
+    sure("テーマ「" + t.name + "」を削除します。よろしいですか？").then(function(ok){
+      if (!ok) return;
+      delete tbox[t.id]; LS.set("dn_tbox", tbox); delete cache.themes[t.id]; LS.set("dn_cache", cache);
+      var p = themePath(t.id); themeId = null; render();
+      delFile(p, "テーマ削除 " + t.name).then(function(){ toast("削除しました"); }, function(){ toast("削除できませんでした"); }).then(function(){ return sync(true); });
+    });
   }
 };
 
@@ -655,8 +692,8 @@ function memoAction(act, m){
   if (act === "star"){ toggleStar(m.id); return; }
   if (!canEdit(m)) return;
   if (act === "drop" || act === "toggle"){ m.status = m.status === "stopped" ? "active" : "stopped"; saveMemo(m); }
-  else if (act === "comment"){ var v = prompt("コメント", m.comment || ""); if (v == null) return; m.comment = v.trim(); saveMemo(m); }
-  else if (act === "del"){ if (!confirm("このメモと書き込みを削除します。元に戻せません。よろしいですか？")) return; removeMemo(m.id); }
+  else if (act === "comment"){ ask("コメント", m.comment || "", 3).then(function(v){ if (v == null) return; m.comment = v.trim(); saveMemo(m); }); }
+  else if (act === "del"){ sure("このメモと書き込みを削除します。元に戻せません。よろしいですか？").then(function(ok){ if (ok) removeMemo(m.id); }); }
 }
 $("detailView").onclick = function(ev){
   var b = ev.target.closest("button[data-act]"); if (!b) return;
@@ -688,7 +725,9 @@ function postReply(mid){
 function removeReply(mid, rid){
   var r = repliesOf(mid).filter(function(x){ return x.id === rid; })[0];
   if (!r || !canEdit(r)) return;
-  if (!confirm("この書き込みを消します。よろしいですか？")) return;
+  sure("この書き込みを消します。よろしいですか？", "消す").then(function(ok){ if (ok) dropReply(mid, rid); });
+}
+function dropReply(mid, rid){
   if (rbox[rid]){ delete rbox[rid]; LS.set("dn_rbox", rbox); render(); return; }
   if (cache.replies[mid]) delete cache.replies[mid][rid];
   LS.set("dn_cache", cache); render();
@@ -865,8 +904,10 @@ function connectWith(pass){                           // メンバー：専用�
 }
 $("cPassBtn").onclick = function(){ connectWith($("cPass").value); };
 $("cForget").onclick = function(){
-  if (!confirm("この端末の接続を外します（メモは消えません）。よろしいですか？")) return;
-  cfg.token = ""; LS.set("dn_cfg", cfg); delete $("pHint").dataset.msg; $("pHint").textContent = "社内で配った専用リンクから1回開くと、この端末で使えるようになります。"; render(); sync();
+  sure("この端末の接続を外します（メモは消えません）。よろしいですか？", "外す").then(function(ok){
+    if (!ok) return;
+    cfg.token = ""; LS.set("dn_cfg", cfg); delete $("pHint").dataset.msg; $("pHint").textContent = "社内で配った専用リンクから1回開くと、この端末で使えるようになります。"; render(); sync();
+  });
 };
 function linkPass(){                                  // 専用リンク（…#k=合言葉）から合言葉を取り出し、アドレス欄からは消す
   var m = location.hash.match(/[#&]k=([^&]+)/);
