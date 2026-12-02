@@ -195,7 +195,7 @@
         <input class="field" id="cPass" type="password" autocapitalize="off" autocomplete="off" />
         <button class="go" id="cPassBtn">つなぐ</button>
       </div>
-      <div class="hint" id="pHint">社内で配った専用リンクから1回開くと、この端末で使えるようになります。</div>
+      <div class="hint" id="pHint">開くだけで使えます。</div>
       <div class="btns" style="margin-top:8px"><button class="btn" id="cForget" hidden>この端末の接続を外す</button></div>
     </div>
     <details class="panel admin">
@@ -212,6 +212,7 @@
       <div class="label">メンバーに配る合言葉（12文字以上）</div>
       <input class="field" id="aPass" type="password" autocapitalize="off" autocomplete="off" />
       <button class="go" id="aPassBtn">この合言葉を登録する</button>
+      <button class="go" id="aOpenBtn" style="margin-top:8px">だれでも開くだけで使えるようにする</button>
       <div class="hint" id="aHint">接続済みの端末で登録すると、トークンを合言葉で暗号化してページ側に置きます。合言葉を変えると、古い専用リンクは使えなくなります。</div>
       <div class="label">専用リンクを作る（登録済みの合言葉を入れる）</div>
       <input class="field" id="lPass" type="password" autocapitalize="off" autocomplete="off" />
@@ -484,7 +485,7 @@ function renderThemes(q){
       (x.s.last ? "<span>最新 " + esc(x.s.last.slice(0, 10).replace(/-/g, "/")) + "</span>" : "") +
       (x.t.author ? "<span>作成 " + esc(x.t.author) + "</span>" : "") + (hit ? "<span>検索に合うメモ " + hit + "件</span>" : "") + "</div></div>";
   });
-  if (!cfg.token) h = '<div class="empty">社内で配った専用リンクから開くと使えます。</div>';
+  if (!cfg.token) h = '<div class="empty">つないでいます…<br>使えないときは、少し待ってから開き直してください。</div>';
   else if (!shown) h += '<div class="empty">' + (q ? "当てはまるテーマがありません" : "まだテーマがありません。<br>上の「新しいテーマを作る」から始めてください。") + "</div>";
   $("cards").innerHTML = h;
 }
@@ -631,7 +632,7 @@ function sure(title, ok){ return dlg({title: title, ok: ok || "削除する", da
 /* ---------- テーマ ---------- */
 function createTheme(after){
   if (!needMe()) return;
-  if (!cfg.token){ toast("専用リンクから開いてください"); showTab("set"); return; }
+  if (!cfg.token){ toast("まだ準備中です。少し待ってから開き直してください。"); return; }
   dlg({title: "新しいテーマ", ok: "作る", fields: [{label: "テーマの名前"}, {label: "説明（任意。狙いや範囲など）", rows: 3}]}).then(function(v){
     if (!v || !v[0].trim()){ if (v) toast("テーマの名前を入れてください"); return; }
     var name = v[0].trim();
@@ -871,6 +872,7 @@ $("save").onclick = function(){
 
 /* ---------- 接続と合言葉 ---------- */
 var KEY_PATH = "config/key.json", PBKDF_ITER = 600000, PASS_MIN = 12;
+var OPEN_PASS = "bishamon-dev-neta-open";          // だれでも使える形（利用者の判断 2026-12-02）。ページを開くと自動でこれでつなぐ
 function bytesB64(b){ var s = ""; b = new Uint8Array(b); for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s); }
 function b64Bytes(s){ var r = atob(s), b = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) b[i] = r.charCodeAt(i); return b; }
 function passKey(pass, salt, iter){
@@ -898,7 +900,7 @@ function connectWith(pass){                           // メンバー：専用�
     passMsg("使えるようになりました。" + (me ? "" : "名前を選んでください。"));
     return sync();
   }, function(e){
-    passMsg(e.message === "nokey" ? "まだ準備中です。廣田さんに確認してください。" : e.message === "badpass" ? "このリンクは使えません（古いリンクの可能性があります）。廣田さんに確認してください。" : "接続できませんでした（" + e.message + "）");
+    passMsg(e.message === "nokey" || e.message === "badpass" ? "まだ準備中です。少し待ってから開き直してください。" : "接続できませんでした（" + e.message + "）");
     setStatus("未接続", true);
   }).then(function(){ render(); });
 }
@@ -906,7 +908,7 @@ $("cPassBtn").onclick = function(){ connectWith($("cPass").value); };
 $("cForget").onclick = function(){
   sure("この端末の接続を外します（メモは消えません）。よろしいですか？", "外す").then(function(ok){
     if (!ok) return;
-    cfg.token = ""; LS.set("dn_cfg", cfg); delete $("pHint").dataset.msg; $("pHint").textContent = "社内で配った専用リンクから1回開くと、この端末で使えるようになります。"; render(); sync();
+    cfg.token = ""; LS.set("dn_cfg", cfg); delete $("pHint").dataset.msg; $("pHint").textContent = "開くだけで使えます。"; render(); sync();
   });
 };
 function linkPass(){                                  // 専用リンク（…#k=合言葉）から合言葉を取り出し、アドレス欄からは消す
@@ -938,8 +940,9 @@ $("cSave").onclick = function(){                    // 管理者：トークン�
   api("/git/trees/" + BRANCH).then(function(){ $("cHint").textContent = "接続できました。続けて、メンバーに配る合言葉を登録してください。"; sync(); },
     function(e){ $("cHint").textContent = "接続できませんでした（" + (e.status === 401 ? "トークンが違います" : e.status === 404 ? "保存先が見つからないか、トークンに権限がありません" : e.message) + "）"; });
 };
-$("aPassBtn").onclick = function(){                 // 管理者：合言葉を登録する
-  var pass = $("aPass").value;
+$("aOpenBtn").onclick = function(){ registerPass(OPEN_PASS, true); };   // 管理者：合言葉なしで使える形にする
+$("aPassBtn").onclick = function(){ registerPass($("aPass").value, false); };
+function registerPass(pass, open){                    // 管理者：合言葉を登録する
   if (!cfg.token){ $("aHint").textContent = "先に上でトークンをつないでください。"; return; }
   if (pass.length < PASS_MIN){ $("aHint").textContent = "合言葉は" + PASS_MIN + "文字以上にしてください。"; return; }
   $("aPassBtn").disabled = true; $("aHint").textContent = "登録しています…";
@@ -948,10 +951,10 @@ $("aPassBtn").onclick = function(){                 // 管理者：合言葉を�
     return crypto.subtle.encrypt({name: "AES-GCM", iv: iv}, k, new TextEncoder().encode(JSON.stringify({token: cfg.token, owner: cfg.owner, repo: cfg.repo})));
   }).then(function(ct){
     return putJson(KEY_PATH, {v: 1, iter: PBKDF_ITER, salt: bytesB64(salt), iv: bytesB64(iv), ct: bytesB64(ct), at: new Date().toISOString()}, "合言葉の登録");
-  }).then(function(){ $("aPass").value = ""; $("aHint").textContent = "登録しました。PC側がページへ写すと、新しい合言葉で専用リンクを作れます。"; },
+  }).then(function(){ $("aPass").value = ""; $("aHint").textContent = open ? "登録しました。PC側がページへ写すと、だれでも開くだけで使えるようになります。" : "登録しました。PC側がページへ写すと、新しい合言葉で専用リンクを作れます。"; },
           function(e){ $("aHint").textContent = "登録できませんでした（" + e.message + "）"; })
     .then(function(){ $("aPassBtn").disabled = false; });
-};
+}
 
 /* ---------- 起動 ---------- */
 var draft = LS.get("dn_draft", null);
@@ -959,8 +962,8 @@ resetForm();
 if (draft && (draft.text || draft.comment)){ LS.set("dn_draft", draft); $("fText").value = draft.text || ""; $("fComment").value = draft.comment || ""; }
 render(); showRec();
 var lp = linkPass();
-if (!cfg.token || !me) showTab("set");
-if (lp) connectWith(lp); else sync();
+if (!me) showTab("set");
+if (lp) connectWith(lp); else if (!cfg.token) connectWith(OPEN_PASS); else sync();
 setInterval(function(){ if (!document.hidden && !recOn) sync(true); }, 60000);
 document.addEventListener("visibilitychange", function(){ if (!document.hidden) sync(true); });
 window.addEventListener("online", function(){ sync(true); });
